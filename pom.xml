@@ -17,6 +17,7 @@
     </properties>
 
     <build>
+        <finalName>[D][龙喵]DragonMiao</finalName>
         <defaultGoal>clean package</defaultGoal>
         <plugins>
             <plugin>
