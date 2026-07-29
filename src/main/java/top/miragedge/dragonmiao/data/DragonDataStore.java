@@ -214,21 +214,9 @@ public final class DragonDataStore {
         for (String key : section.getKeys(false)) {
             ConfigurationSection rec = section.getConfigurationSection(key);
             if (rec == null) continue;
-            DragonRecord record = new DragonRecord();
-            record.setGlobalIndex(rec.getInt("dragon-index", 0));
+            DragonRecord record = readRecordFromSection(rec);
+            // records 列表中 worldName 来自参数, 覆盖 section 中可能的空值
             record.setWorldName(worldName);
-            record.setKillerName(rec.getString("killer", null));
-            String uuidStr = rec.getString("killer-uuid", null);
-            if (uuidStr != null && !uuidStr.isBlank()) {
-                try {
-                    record.setKillerUuid(UUID.fromString(uuidStr));
-                } catch (IllegalArgumentException ignored) {}
-            }
-            record.setKillTime(rec.getLong("kill-time", 0L));
-            record.setRespawnTime(rec.getLong("respawn-time", 0L));
-            record.setDurationSeconds(rec.getLong("duration-seconds", 0L));
-            record.setEggIndex(rec.getInt("egg-index", 0));
-            record.setFirstDragon(rec.getBoolean("first-dragon", false));
             records.add(record);
         }
         return records;
@@ -250,16 +238,7 @@ public final class DragonDataStore {
                 }
             }
         }
-        String base = "worlds." + worldName + ".records." + nextKey;
-        data.set(base + ".dragon-index", record.getGlobalIndex());
-        data.set(base + ".killer", record.getKillerName());
-        data.set(base + ".killer-uuid",
-                record.getKillerUuid() != null ? record.getKillerUuid().toString() : null);
-        data.set(base + ".kill-time", record.getKillTime());
-        data.set(base + ".respawn-time", record.getRespawnTime());
-        data.set(base + ".duration-seconds", record.getDurationSeconds());
-        data.set(base + ".egg-index", record.getEggIndex());
-        data.set(base + ".first-dragon", record.isFirstDragon());
+        writeRecordToSection("worlds." + worldName + ".records." + nextKey, record);
         markDirty();
     }
 
@@ -294,5 +273,100 @@ public final class DragonDataStore {
                 }
             }
         }
+    }
+
+    // ===== Pending Eggs (待分配编号队列) =====
+    // 龙死亡时原版会生成龙蛋方块, 我们不碰方块。
+    // 击杀记录压入此队列, 玩家捡起 DRAGON_EGG 物品时弹出并给物品加 lore。
+
+    /**
+     * 压入一个待分配的龙蛋记录 (FIFO 队列)。
+     */
+    public void pushPendingEgg(DragonRecord record) {
+        ConfigurationSection section = data.getConfigurationSection("pending-eggs");
+        int nextKey = 0;
+        if (section != null) {
+            for (String key : section.getKeys(false)) {
+                try {
+                    int k = Integer.parseInt(key);
+                    if (k >= nextKey) nextKey = k + 1;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        writeRecordToSection("pending-eggs." + nextKey, record);
+        markDirty();
+    }
+
+    /**
+     * 弹出最早的待分配龙蛋记录 (FIFO)。
+     *
+     * @return 记录, 队列空返回 null
+     */
+    public DragonRecord popPendingEgg() {
+        ConfigurationSection section = data.getConfigurationSection("pending-eggs");
+        if (section == null) return null;
+
+        Integer minKey = null;
+        for (String key : section.getKeys(false)) {
+            try {
+                int k = Integer.parseInt(key);
+                if (minKey == null || k < minKey) minKey = k;
+            } catch (NumberFormatException ignored) {}
+        }
+        if (minKey == null) return null;
+
+        ConfigurationSection rec = section.getConfigurationSection(String.valueOf(minKey));
+        if (rec == null) return null;
+
+        DragonRecord record = readRecordFromSection(rec);
+        data.set("pending-eggs." + minKey, null);
+        markDirty();
+        return record;
+    }
+
+    /**
+     * 待分配队列是否为空。
+     */
+    public boolean hasPendingEgg() {
+        ConfigurationSection section = data.getConfigurationSection("pending-eggs");
+        return section != null && !section.getKeys(false).isEmpty();
+    }
+
+    /**
+     * 从 ConfigurationSection 读取 DragonRecord。
+     */
+    private DragonRecord readRecordFromSection(ConfigurationSection rec) {
+        DragonRecord record = new DragonRecord();
+        record.setGlobalIndex(rec.getInt("dragon-index", 0));
+        record.setWorldName(rec.getString("world", ""));
+        record.setKillerName(rec.getString("killer", null));
+        String uuidStr = rec.getString("killer-uuid", null);
+        if (uuidStr != null && !uuidStr.isBlank()) {
+            try {
+                record.setKillerUuid(UUID.fromString(uuidStr));
+            } catch (IllegalArgumentException ignored) {}
+        }
+        record.setKillTime(rec.getLong("kill-time", 0L));
+        record.setRespawnTime(rec.getLong("respawn-time", 0L));
+        record.setDurationSeconds(rec.getLong("duration-seconds", 0L));
+        record.setEggIndex(rec.getInt("egg-index", 0));
+        record.setFirstDragon(rec.getBoolean("first-dragon", false));
+        return record;
+    }
+
+    /**
+     * 将 DragonRecord 写入指定路径的 ConfigurationSection。
+     */
+    private void writeRecordToSection(String base, DragonRecord record) {
+        data.set(base + ".dragon-index", record.getGlobalIndex());
+        data.set(base + ".world", record.getWorldName());
+        data.set(base + ".killer", record.getKillerName());
+        data.set(base + ".killer-uuid",
+                record.getKillerUuid() != null ? record.getKillerUuid().toString() : null);
+        data.set(base + ".kill-time", record.getKillTime());
+        data.set(base + ".respawn-time", record.getRespawnTime());
+        data.set(base + ".duration-seconds", record.getDurationSeconds());
+        data.set(base + ".egg-index", record.getEggIndex());
+        data.set(base + ".first-dragon", record.isFirstDragon());
     }
 }

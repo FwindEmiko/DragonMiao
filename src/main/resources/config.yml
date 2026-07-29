@@ -7,8 +7,6 @@ enabled: true
 
 # === 龙蛋设置 ===
 egg:
-  # 每次击杀掉落龙蛋数量
-  drop-amount: 1
   # 带有特殊 lore 的龙蛋数量 (前 N 枚, 全服共享编号)
   special-egg-count: 10
   # 龙蛋显示名称 (JE=MiniMessage / BE=§ 码)

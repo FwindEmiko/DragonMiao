@@ -33,10 +33,6 @@ public final class DragonMiaoConfig {
 
     // === Egg ===
 
-    public int getEggDropAmount() {
-        return Math.max(1, config.getInt("egg.drop-amount", 1));
-    }
-
     public int getSpecialEggCount() {
         return Math.max(0, config.getInt("egg.special-egg-count", 10));
     }

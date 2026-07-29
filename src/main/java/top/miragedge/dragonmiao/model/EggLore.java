@@ -3,6 +3,7 @@ package top.miragedge.dragonmiao.model;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.ItemLore;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -18,12 +19,22 @@ import java.util.List;
  * Lore 全部使用 MiniMessage 格式 - Geyser 在转换 Adventure Component
  * 到 Bedrock 协议时, 不支持的标签 (如 gradient) 会自动 fallback 到纯文本颜色,
  * 因此无需为 Bedrock 单独构建 lore。
+ * <p>
+ * 注意: 原版对带自定义 Lore/CUSTOM_NAME 的物品默认渲染为斜体,
+ * 需显式设置 TextDecoration.ITALIC=false 关闭斜体。
  */
 public final class EggLore {
 
     private static final MiniMessage MINI = MiniMessage.miniMessage();
 
     private EggLore() {}
+
+    /**
+     * 强制关闭斜体 (原版对自定义 lore/name 默认渲染斜体)。
+     */
+    private static Component noItalic(Component c) {
+        return c.decoration(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    }
 
     /**
      * 为龙蛋构建 lore 行 (前 N 枚带 lore, 其余返回空列表)。
@@ -39,20 +50,21 @@ public final class EggLore {
         String timeStr = TimeUtil.formatTimestamp(record.getKillTime());
 
         // 第 1 行 - 渐变色标题
-        lore.add(MINI.deserialize(
-                "<gradient:#c084fc:#8b5cf6>✦ 服务器第 " + indexStr + " 枚龙蛋 ✦</gradient>"));
+        lore.add(noItalic(MINI.deserialize(
+                "<gradient:#c084fc:#8b5cf6>✦ 服务器第 " + indexStr + " 枚龙蛋 ✦</gradient>")));
 
         // 第 2 行 - 击杀者
-        lore.add(MINI.deserialize(
-                "<gray>击杀者: <white>" + escapeMini(killerName) + "</white></gray>"));
+        lore.add(noItalic(MINI.deserialize(
+                "<gray>击杀者: <white>" + escapeMini(killerName) + "</white></gray>")));
 
         // 第 3 行 - 时间
-        lore.add(MINI.deserialize(
-                "<gray>时  间: <white>" + escapeMini(timeStr) + "</white></gray>"));
+        lore.add(noItalic(MINI.deserialize(
+                "<gray>时  间: <white>" + escapeMini(timeStr) + "</white></gray>")));
 
         // 首龙特殊标记
         if (record.isFirstDragon()) {
-            lore.add(MINI.deserialize("<light_purple>★ 该世界首条末影龙 ★</light_purple>"));
+            lore.add(noItalic(MINI.deserialize(
+                    "<light_purple>★ 该世界首条末影龙 ★</light_purple>")));
         }
 
         return lore;
@@ -80,7 +92,9 @@ public final class EggLore {
         }
 
         if (specialEggName != null && !specialEggName.isBlank()) {
-            egg.setData(DataComponentTypes.CUSTOM_NAME, MINI.deserialize(specialEggName));
+            // CUSTOM_NAME 同样需要关闭斜体
+            egg.setData(DataComponentTypes.CUSTOM_NAME,
+                    noItalic(MINI.deserialize(specialEggName)));
         }
 
         return egg;

@@ -53,6 +53,17 @@ public final class DragonRespawnListener implements Listener {
         // 已有龙存活时跳过 (避免误触发, 例如多龙数据包)
         if (tracker.isAlive(world.getName())) return;
 
+        // 二次校验: 实际检测世界中除当前生成龙外的 EnderDragon 实体数量
+        // 防止 isAlive 状态不一致 (如重启后状态丢失但龙实际存在) 导致重复计数
+        // 注: CreatureSpawnEvent 在实体加入世界前触发, 排除当前 entity
+        long existingDragons = world.getEntitiesByClass(EnderDragon.class).stream()
+                .filter(d -> d != event.getEntity())
+                .count();
+        if (existingDragons > 0) {
+            // 世界已有其他龙但 isAlive=false, 状态不一致, 跳过本次事件
+            return;
+        }
+
         // 触发复活流程
         DragonRecord record = tracker.onDragonRespawn(world);
         broadcastManager.broadcastRespawn(record);

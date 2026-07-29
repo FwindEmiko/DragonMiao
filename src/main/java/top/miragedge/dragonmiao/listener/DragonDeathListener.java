@@ -1,8 +1,10 @@
 package top.miragedge.dragonmiao.listener;
 
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.EnderDragon;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -28,19 +30,41 @@ import java.util.logging.Level;
  * <ol>
  *   <li>过滤 EnderDragon + THE_END 三重校验</li>
  *   <li>同步阶段捕获 killer (避免 1 tick 后实体移除导致 getKiller() 返回 null)</li>
- *   <li>延迟 1 tick 等原版死亡动画结束</li>
+ *   <li>延迟 1 tick 等原版死亡流程结束</li>
  *   <li>调用 Tracker.onDragonKilled 计算记录</li>
  *   <li>调用 EggRegistry.assignEggIndex 分配蛋编号</li>
- *   <li>spawnDragonEgg 在传送门上方掉落龙蛋 (dropItemNaturally 避免方块阻塞)</li>
+ *   <li>混合策略处理龙蛋 (见下)</li>
  *   <li>广播击杀消息 + 音效</li>
  *   <li>saveKilledRecord 持久化</li>
  * </ol>
+ * <p>
+ * <b>混合策略 (关键)</b>:
+ * 原版 Minecraft 只在<b>首次击杀</b>末影龙时在祭坛顶部生成龙蛋方块,
+ * 后续复活后再击杀<b>不会</b>再次生成方块。
+ * 因此:
+ * <ul>
+ *   <li>检测到原版方块 (首次击杀): 保留方块不动, 记录入待分配队列,
+ *       玩家捡起物品时由 {@link EggPickupListener} 加 lore (保留原版传送行为)</li>
+ *   <li>未检测到方块 (后续击杀): 原版不生成, 主动掉落带 lore 的龙蛋物品</li>
+ * </ul>
  * <p>
  * 延迟任务用 try-catch 包裹, 防止异常静默丢失。
  */
 public final class DragonDeathListener implements Listener {
 
+    /**
+     * 延迟 tick 数。
+     * <p>
+     * 原版龙蛋方块在 EnderDragon.die() 后续逻辑中同步生成 (同 tick)。
+     * EntityDeathEvent 在 die() 中触发, 此时方块尚未生成。
+     * 延迟 1 tick 确保方块已存在, 以便准确检测。
+     */
     private static final int DEATH_DELAY_TICKS = 1;
+
+    /**
+     * 搜索原版龙蛋方块的高度范围 (从传送门中心向上)。
+     */
+    private static final int EGG_SEARCH_HEIGHT = 4;
 
     private final Plugin plugin;
     private final DragonMiaoConfig config;
@@ -73,7 +97,7 @@ public final class DragonDeathListener implements Listener {
         final Player killer = dragon.getKiller();
         final String worldName = world.getName();
 
-        // 延迟 1 tick 等原版流程结束
+        // 延迟 1 tick 等原版流程结束 (首次击杀时方块在此期间生成)
         new BukkitRunnable() {
             @Override
             public void run() {
@@ -95,12 +119,13 @@ public final class DragonDeathListener implements Listener {
         int eggIndex = eggRegistry.assignEggIndex(worldName);
         record.setEggIndex(eggIndex);
 
-        // 3. 生成并掉落龙蛋
-        spawnDragonEgg(world, record);
+        // 3. 混合策略处理龙蛋
+        handleEgg(world, record);
 
-        // 4. 广播击杀消息 (首龙特殊处理: 需有首玩家名才走首龙消息)
-        if (record.isFirstDragon() && tracker.getFirstPlayerName(worldName) != null) {
-            broadcastManager.broadcastFirstDragon(record, tracker.getFirstPlayerName(worldName));
+        // 4. 广播击杀消息 (首龙特殊处理: firstPlayerName 为 null 时用 "???")
+        if (record.isFirstDragon()) {
+            String firstName = tracker.getFirstPlayerName(worldName);
+            broadcastManager.broadcastFirstDragon(record, firstName);
         } else {
             broadcastManager.broadcastKill(record);
         }
@@ -110,44 +135,71 @@ public final class DragonDeathListener implements Listener {
     }
 
     /**
-     * 在末地传送门上方掉落龙蛋物品 (避免 setBlock 阻塞)。
+     * 混合策略处理龙蛋。
      * <p>
-     * 特殊蛋 (eggIndex &gt;= 1) 仅掉落 1 个 (避免重复编号);
-     * 普通蛋可按 drop-amount 配置掉落多个。
+     * 原版只在首次击杀时生成龙蛋方块, 后续击杀不生成。
+     * <ul>
+     *   <li>检测到原版方块 (首次): 保留方块不动, 记录入待分配队列,
+     *       玩家捡起时由 EggPickupListener 加 lore</li>
+     *   <li>未检测到方块 (后续): 主动掉落带 lore 的龙蛋物品</li>
+     * </ul>
      */
-    private void spawnDragonEgg(World world, DragonRecord record) {
+    private void handleEgg(World world, DragonRecord record) {
         Location portalLoc = null;
         var battle = world.getEnderDragonBattle();
         if (battle != null) {
             portalLoc = battle.getEndPortalLocation();
         }
         if (portalLoc == null) {
-            // 兜底: 在世界出生点上方
             portalLoc = world.getSpawnLocation();
         }
 
-        Location dropLoc = findEggDropLocation(portalLoc);
+        // 搜索原版生成的龙蛋方块 (仅首次击杀时存在)
+        Location eggBlockLoc = findDragonEggBlock(world, portalLoc);
 
-        // 特殊蛋: 仅掉落 1 个 (避免编号重复)
-        // 普通蛋: 按 drop-amount 配置数量
-        boolean isSpecial = record.getEggIndex() >= 1;
-        int amount = isSpecial ? 1 : config.getEggDropAmount();
-        String eggName = isSpecial ? config.getEggNameJe() : null;
-        var egg = EggLore.buildEggItem(record, eggName);
+        if (eggBlockLoc != null) {
+            // 首次击杀: 保留原版方块, 记录入队
+            // 玩家挖祭坛龙蛋捡起时, EggPickupListener 弹出编号并加 lore
+            tracker.pushPendingEgg(record);
 
-        for (int i = 0; i < amount; i++) {
-            world.dropItemNaturally(dropLoc, egg.clone());
+            // 特效中心: 方块中心
+            Location effectLoc = eggBlockLoc.clone().add(0.5, 0.5, 0.5);
+            world.spawnParticle(Particle.DRAGON_BREATH, effectLoc, 50, 1.0, 1.0, 1.0, 0.05);
+            broadcastManager.broadcastEggDropLocal(effectLoc);
+        } else {
+            // 后续击杀: 原版不生成方块, 主动掉落带 lore 的龙蛋物品
+            // 龙蛋已带 lore, 玩家捡起时无需再处理 (区别于首龙方块场景)
+            Location dropLoc = findDropLocation(portalLoc);
+            boolean isSpecial = record.getEggIndex() >= 1;
+            String eggName = isSpecial ? config.getEggNameJe() : null;
+            ItemStack egg = EggLore.buildEggItem(record, eggName);
+            world.dropItemNaturally(dropLoc, egg);
+
+            world.spawnParticle(Particle.DRAGON_BREATH, dropLoc, 50, 1.0, 1.0, 1.0, 0.05);
+            broadcastManager.broadcastEggDropLocal(dropLoc);
         }
-
-        // 粒子特效
-        world.spawnParticle(Particle.DRAGON_BREATH, dropLoc, 50, 1.0, 1.0, 1.0, 0.05);
-
-        // 本地音效 + 提示消息
-        broadcastManager.broadcastEggDropLocal(dropLoc);
     }
 
     /**
-     * 从传送门中心向上搜索第一个空气方块。
+     * 搜索传送门中心上方的龙蛋方块。
+     * <p>
+     * 原版龙蛋生成在传送门中心方块正上方 (y+1), 搜索 0-3 格高度容错。
+     */
+    private Location findDragonEggBlock(World world, Location portalCenter) {
+        int cx = portalCenter.getBlockX();
+        int cz = portalCenter.getBlockZ();
+        int baseY = portalCenter.getBlockY();
+        for (int dy = 0; dy <= EGG_SEARCH_HEIGHT; dy++) {
+            Block block = world.getBlockAt(cx, baseY + dy, cz);
+            if (block.getType() == Material.DRAGON_EGG) {
+                return block.getLocation();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 计算龙蛋物品掉落位置 (后续击杀时使用)。
      * <p>
      * drop-offset 语义:
      * <ul>
@@ -155,11 +207,10 @@ public final class DragonDeathListener implements Listener {
      *   <li>y: 从传送门方块开始的向上偏移 (默认 1.0)</li>
      * </ul>
      */
-    private Location findEggDropLocation(Location portalCenter) {
+    private Location findDropLocation(Location portalCenter) {
         World world = portalCenter.getWorld();
         if (world == null) return portalCenter;
 
-        // 方块中心 + 配置偏移 (配置 0.0 = 居中)
         double baseX = portalCenter.getBlockX() + 0.5 + config.getDropOffsetX();
         double baseZ = portalCenter.getBlockZ() + 0.5 + config.getDropOffsetZ();
         int startY = portalCenter.getBlockY() + (int) Math.floor(config.getDropOffsetY());
@@ -172,7 +223,6 @@ public final class DragonDeathListener implements Listener {
                 return search;
             }
         }
-        // 兜底: 传送门上方 1 格中心
         return new Location(world, baseX, portalCenter.getBlockY() + 1.0, baseZ);
     }
 }

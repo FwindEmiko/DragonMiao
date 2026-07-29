@@ -127,6 +127,30 @@ public final class DragonTracker {
     }
 
     /**
+     * 压入待分配龙蛋记录到队列。
+     * <p>
+     * 龙死亡时原版会生成龙蛋方块, 我们不碰方块,
+     * 将记录压入队列, 玩家捡起 DRAGON_EGG 物品时弹出并加 lore。
+     */
+    public void pushPendingEgg(DragonRecord record) {
+        store.pushPendingEgg(record);
+    }
+
+    /**
+     * 弹出最早的待分配龙蛋记录 (FIFO)。队列空返回 null。
+     */
+    public DragonRecord popPendingEgg() {
+        return store.popPendingEgg();
+    }
+
+    /**
+     * 是否有待分配的龙蛋。
+     */
+    public boolean hasPendingEgg() {
+        return store.hasPendingEgg();
+    }
+
+    /**
      * 玩家首次进入末地事件触发 (首龙兜底)。
      *
      * @return 首次进入则返回 true (调用方可用于触发首龙广播)

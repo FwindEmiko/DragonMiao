@@ -8,6 +8,7 @@ import top.miragedge.dragonmiao.config.DragonMiaoConfig;
 import top.miragedge.dragonmiao.data.DragonDataStore;
 import top.miragedge.dragonmiao.listener.DragonDeathListener;
 import top.miragedge.dragonmiao.listener.DragonRespawnListener;
+import top.miragedge.dragonmiao.listener.EggPickupListener;
 import top.miragedge.dragonmiao.listener.PlayerEndEnterListener;
 import top.miragedge.dragonmiao.manager.BroadcastManager;
 import top.miragedge.dragonmiao.manager.DragonTracker;
@@ -64,6 +65,8 @@ public final class DragonMiao extends JavaPlugin {
                 new DragonRespawnListener(config, tracker, broadcastManager), this);
         getServer().getPluginManager().registerEvents(
                 new PlayerEndEnterListener(config, tracker), this);
+        getServer().getPluginManager().registerEvents(
+                new EggPickupListener(plugin, config, tracker), this);
 
         // 6. 注册命令
         var command = new DragonMiaoCommand(this, config, dataStore, tracker);
