@@ -1,0 +1,31 @@
+name: DragonMiao
+description: 龙蛋再生 & 击杀追踪系统
+prefix: DragonMiao
+version: '${version}'
+
+main: top.miragedge.dragonmiao.DragonMiao
+api-version: '1.21'
+load: POSTWORLD
+
+softdepend: [floodgate]
+
+authors: [ FCelestial / 狐风轩汐 / F.windEmiko ]
+website: https://github.com/fwindemiko/DragonMiao
+
+commands:
+  dragonmiao:
+    description: DragonMiao 管理命令
+    usage: /dragonmiao <reload|stats|egg|reset>
+    permission: dragonmiao.admin
+    aliases: [dm]
+
+permissions:
+  dragonmiao.admin:
+    description: 管理员权限
+    default: op
+  dragonmiao.notify:
+    description: 接收龙战广播
+    default: true
+  dragonmiao.stats:
+    description: 查看龙战统计
+    default: true
