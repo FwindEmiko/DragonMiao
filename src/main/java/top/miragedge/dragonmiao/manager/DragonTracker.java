@@ -17,6 +17,10 @@ import java.util.List;
  *   <li>{@link #assignEggIndex} - 全局蛋计数 +1, 返回蛋编号 (1-N 特殊 / 0 普通)</li>
  *   <li>{@link #saveKilledRecord} - 持久化记录</li>
  * </ul>
+ * <p>
+ * 龙蛋编号通过 PDC 直接绑定到方块/物品 (见 {@link top.miragedge.dragonmiao.listener.EggLifecycleListener}),
+ * 不再使用 pending 队列 - PDC 跟随方块↔物品转换, 无乱序风险。
+ * <p>
  * 状态变更采用批量模式 (beginBatch/commitBatch) 合并保存, 减少文件 IO。
  */
 public final class DragonTracker {

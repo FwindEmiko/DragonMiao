@@ -5,6 +5,7 @@ import top.miragedge.dragonmiao.command.DragonMiaoCommand;
 import top.miragedge.dragonmiao.config.DragonMiaoConfig;
 import top.miragedge.dragonmiao.data.DragonDataStore;
 import top.miragedge.dragonmiao.listener.DragonDeathListener;
+import top.miragedge.dragonmiao.listener.EggLifecycleListener;
 import top.miragedge.dragonmiao.manager.BroadcastManager;
 import top.miragedge.dragonmiao.manager.DragonTracker;
 
@@ -43,9 +44,11 @@ public final class DragonMiao extends JavaPlugin {
         tracker = new DragonTracker(dataStore, config);
         broadcastManager = new BroadcastManager(config);
 
-        // 4. 注册事件监听器 (仅龙死亡)
+        // 4. 注册事件监听器 (龙死亡 + 龙蛋全生命周期 PDC 转移)
         getServer().getPluginManager().registerEvents(
                 new DragonDeathListener(this, config, tracker, broadcastManager), this);
+        getServer().getPluginManager().registerEvents(
+                new EggLifecycleListener(this, config), this);
 
         // 5. 注册命令
         var command = new DragonMiaoCommand(this, config, dataStore, tracker);

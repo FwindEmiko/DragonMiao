@@ -1,15 +1,16 @@
 package top.miragedge.dragonmiao.listener;
 
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.EnderDragon;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDeathEvent;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import top.miragedge.dragonmiao.config.DragonMiaoConfig;
@@ -21,7 +22,6 @@ import top.miragedge.dragonmiao.model.EggLore;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.logging.Level;
 
 /**
@@ -39,14 +39,18 @@ import java.util.logging.Level;
  *   <li>saveKilledRecord 持久化</li>
  * </ol>
  * <p>
- * <b>双重幂等防护 (防刷龙蛋, 关键)</b>:
- * 服务器若使用自定义数据包修改龙战, 可能让 {@link EntityDeathEvent} 在龙未真正死亡时
- * (战斗中阶段切换) 多次触发, 或在短时间内生成多条龙相继"死亡"。若无防护, 每次触发
- * 都会 assignEggIndex + 掉蛋, 导致刷龙蛋 BUG。
+ * <b>双重防护 (防刷龙蛋, 关键)</b>:
+ * 服务器使用自定义数据包修改龙战, 会在龙还活着时定期触发<b>假</b> {@link EntityDeathEvent}
+ * (实测约 35 秒一次)。若直接处理, 每次假死都会 assignEggIndex + 掉蛋, 导致刷龙蛋 BUG。
  * <ul>
- *   <li>防护 1 - UUID 幂等: 同一只龙的死亡只处理一次 (主防线, 准确率最高)</li>
- *   <li>防护 2 - 世界防抖: 同一世界 60 秒内只处理一次死亡 (防数据包短时间刷多条龙)</li>
+ *   <li>防护 1 - UUID 幂等: 同一只龙的死亡只处理一次 (防真死时同一 tick 多次事件)</li>
+ *   <li>防护 2 - 存活状态校验: 真死 health=0 && isDead=true; 假死龙还活着 health&gt;0
+ *       或 isDead=false。此校验在 UUID 标记之前执行, 假死不占 UUID 槽位,
+ *       不影响后续真死处理 (无论 UUID 是否变化)</li>
  * </ul>
+ * <p>
+ * <b>为何不用时间防抖</b>: 假死频率约 35 秒, 真死亡可能落在防抖窗口内被误拦;
+ * 且防抖会刷大量 WARN 日志。存活状态校验精确区分真假死亡, 无副作用。
  * <p>
  * 延迟任务用 try-catch 包裹, 防止异常静默丢失。
  */
@@ -56,14 +60,6 @@ public final class DragonDeathListener implements Listener {
      * 延迟 tick 数。延迟 1 tick 等原版死亡流程结束, 确保传送门位置可获取。
      */
     private static final int DEATH_DELAY_TICKS = 1;
-
-    /**
-     * 同一世界死亡处理防抖窗口 (ms)。
-     * <p>
-     * 防止数据包在短时间内生成多条龙相继"死亡"导致刷蛋。
-     * 正常连续两次杀龙 (放水晶复活 + 击杀) 间隔远超此值, 不会误拦。
-     */
-    private static final long DEATH_DEBOUNCE_MS = 60_000L;
 
     /**
      * 已处理死亡的龙 UUID 集合上限, 超限清理。
@@ -83,11 +79,6 @@ public final class DragonDeathListener implements Listener {
      * UUID 幂等是最准确的去重手段 - 同一只龙只可能真正死亡一次。
      */
     private final Set<UUID> processedDragonIds = ConcurrentHashMap.newKeySet();
-
-    /**
-     * 每世界最近一次死亡处理时间戳 (ms), 用于世界级防抖。
-     */
-    private final ConcurrentMap<String, Long> lastDeathProcessTime = new ConcurrentHashMap<>();
 
     public DragonDeathListener(Plugin plugin,
                                 DragonMiaoConfig config,
@@ -111,9 +102,9 @@ public final class DragonDeathListener implements Listener {
         final UUID dragonId = dragon.getUniqueId();
         final String worldName = world.getName();
 
-        // ===== 双重幂等防护 (防刷龙蛋, 关键) =====
+        // ===== 双重防护 (防刷龙蛋, 关键) =====
 
-        // 防护 1: 同一只龙的死亡只处理一次
+        // 防护 1: UUID 幂等 - 同一只龙的死亡只处理一次 (防真死时同一 tick 多次事件)
         if (processedDragonIds.contains(dragonId)) {
             if (config.isDebug()) {
                 plugin.getLogger().info("DragonMiao: 跳过重复龙死亡事件 (uuid=" + dragonId
@@ -122,13 +113,17 @@ public final class DragonDeathListener implements Listener {
             return;
         }
 
-        // 防护 2: 世界级防抖
-        Long lastTime = lastDeathProcessTime.get(worldName);
-        long now = System.currentTimeMillis();
-        if (lastTime != null && (now - lastTime) < DEATH_DEBOUNCE_MS) {
-            plugin.getLogger().warning("DragonMiao: 跳过防抖窗口内的龙死亡事件 (world="
-                    + worldName + ", 距上次=" + (now - lastTime) + "ms < " + DEATH_DEBOUNCE_MS
-                    + "ms)。可能为数据包在战斗中误触发, 或多龙快速死亡。");
+        // 防护 2: 存活状态校验 - 区分真假死亡
+        // 数据包在龙还活着时定期触发假 EntityDeathEvent (约 35 秒一次)。
+        // 真死: health=0 且 isDead=true; 假死: 龙还活着 health>0 或 isDead=false。
+        // 在 UUID 标记之前执行, 假死不占 UUID 槽位, 不影响后续真死处理 (无论 UUID 是否变化)。
+        double health = dragon.getHealth();
+        boolean dead = dragon.isDead();
+        if (health > 0 || !dead) {
+            if (config.isDebug()) {
+                plugin.getLogger().info("DragonMiao: 检测到假死事件, 龙仍存活 (health="
+                        + health + ", isDead=" + dead + "), 跳过 (world=" + worldName + ")");
+            }
             return;
         }
 
@@ -136,7 +131,6 @@ public final class DragonDeathListener implements Listener {
         if (!processedDragonIds.add(dragonId)) {
             return;
         }
-        lastDeathProcessTime.put(worldName, now);
         cleanupProcessedIdsIfNeeded();
 
         // 同步阶段捕获 killer (1 tick 后实体可能已移除, getKiller() 返回 null)
@@ -176,8 +170,8 @@ public final class DragonDeathListener implements Listener {
         int eggIndex = tracker.assignEggIndex();
         record.setEggIndex(eggIndex);
 
-        // 3. 在传送门上方掉落龙蛋物品 (统一物品掉落, 不处理原版方块)
-        dropDragonEgg(world, record);
+        // 3. 处理龙蛋方块 (入队待分配, 玩家破坏方块后掉落带 lore 的物品)
+        handleEggBlock(world, record);
 
         // 4. 广播击杀消息
         broadcastManager.broadcastKill(record);
@@ -192,27 +186,76 @@ public final class DragonDeathListener implements Listener {
     }
 
     /**
-     * 在末地传送门上方掉落龙蛋物品。
+     * 处理龙蛋方块。
      * <p>
-     * 统一策略: 无论首杀还是后续击杀, 都主动掉落带 lore 的龙蛋物品。
-     * 原版首杀会在祭坛生成龙蛋方块, 此处不依赖也不干涉该方块 (若生成则玩家可另行拾取,
-     * 但本插件统计的编号蛋以物品掉落为准)。
+     * 策略: 优先利用原版/数据包生成的龙蛋方块; 若不存在则主动放置一个。
+     * 将记录通过 PDC 绑定到方块 (见 {@link top.miragedge.dragonmiao.listener.EggLifecycleListener}),
+     * 玩家通过"挖下方方块让龙蛋落到火把上"获取物品时, PDC 自动转移到物品,
+     * 保证编号 lore 不丢失。
+     * <p>
+     * 首杀原版会自动在祭坛生成方块, 后续击杀不生成 - 主动放置确保每次击杀都有方块。
      */
-    private void dropDragonEgg(World world, DragonRecord record) {
-        Location dropLoc = findDropLocation(world);
+    private void handleEggBlock(World world, DragonRecord record) {
+        Location portalLoc = findPortalLocation(world);
+        Block eggBlock = findOrCreateEggBlock(world, portalLoc);
 
-        boolean isSpecial = record.getEggIndex() >= 1;
-        String eggName = isSpecial ? config.getEggNameJe() : null;
-        ItemStack egg = EggLore.buildEggItem(record, eggName);
-        world.dropItemNaturally(dropLoc, egg);
+        // PDC 绑定记录到方块 (取代 pending 队列, 更可靠)
+        EggLore.writeToBlock(eggBlock, record);
 
-        playEggEffect(world, dropLoc);
-        broadcastManager.broadcastEggDropLocal(dropLoc);
+        playEggEffect(world, eggBlock.getLocation().clone().add(0.5, 0.5, 0.5));
+        broadcastManager.broadcastEggDropLocal(eggBlock.getLocation().clone().add(0.5, 0.5, 0.5));
 
         if (config.isDebug()) {
-            plugin.getLogger().info("DragonMiao: 掉落龙蛋物品 (world=" + record.getWorldName()
-                    + ", egg=" + record.getEggIndex() + ", special=" + isSpecial + ")");
+            plugin.getLogger().info("DragonMiao: 龙蛋方块就绪, PDC 已绑定 (world="
+                    + record.getWorldName() + ", egg=" + record.getEggIndex()
+                    + ", loc=" + eggBlock.getX() + "," + eggBlock.getY() + "," + eggBlock.getZ() + ")");
         }
+    }
+
+    /**
+     * 查找或创建龙蛋方块。
+     * <p>
+     * 优先利用已存在的龙蛋方块 (原版首杀或数据包生成); 若不存在, 在传送门中心上方放置一个。
+     */
+    private Block findOrCreateEggBlock(World world, Location portalCenter) {
+        int cx = portalCenter.getBlockX();
+        int cz = portalCenter.getBlockZ();
+        int baseY = portalCenter.getBlockY();
+
+        // 搜索 1-5 格高度, 优先复用已存在的龙蛋方块
+        for (int dy = 1; dy <= 5; dy++) {
+            Block block = world.getBlockAt(cx, baseY + dy, cz);
+            if (block.getType() == Material.DRAGON_EGG) {
+                return block;
+            }
+        }
+
+        // 不存在: 在传送门正上方第一个空气方块放置龙蛋
+        int placeY = baseY + 1;
+        for (int dy = 1; dy <= 5; dy++) {
+            if (world.getBlockAt(cx, baseY + dy, cz).getType().isAir()) {
+                placeY = baseY + dy;
+                break;
+            }
+        }
+        Block placeBlock = world.getBlockAt(cx, placeY, cz);
+        placeBlock.setType(Material.DRAGON_EGG, false);
+        return placeBlock;
+    }
+
+    /**
+     * 获取末地传送门中心位置。
+     */
+    private Location findPortalLocation(World world) {
+        Location portalLoc = null;
+        var battle = world.getEnderDragonBattle();
+        if (battle != null) {
+            portalLoc = battle.getEndPortalLocation();
+        }
+        if (portalLoc == null) {
+            portalLoc = world.getSpawnLocation();
+        }
+        return portalLoc;
     }
 
     /**
@@ -240,34 +283,5 @@ public final class DragonDeathListener implements Listener {
                         + t.getMessage());
             }
         }
-    }
-
-    /**
-     * 计算龙蛋物品掉落位置: 末地传送门中心正上方第一个空气方块。
-     * <p>
-     * 优先使用 DragonBattle 的 EndPortalLocation; 不可用时回退到世界出生点。
-     */
-    private Location findDropLocation(World world) {
-        Location portalLoc = null;
-        var battle = world.getEnderDragonBattle();
-        if (battle != null) {
-            portalLoc = battle.getEndPortalLocation();
-        }
-        if (portalLoc == null) {
-            portalLoc = world.getSpawnLocation();
-        }
-
-        int cx = portalLoc.getBlockX();
-        int cz = portalLoc.getBlockZ();
-        int startY = portalLoc.getBlockY() + 1;
-        int maxY = world.getMaxHeight();
-
-        for (int y = startY; y < maxY; y++) {
-            if (world.getBlockAt(cx, y, cz).getType().isAir()) {
-                return new Location(world, cx + 0.5, y, cz + 0.5);
-            }
-        }
-        // 兜底: 传送门上方 1 格
-        return new Location(world, cx + 0.5, portalLoc.getBlockY() + 1.0, cz + 0.5);
     }
 }
