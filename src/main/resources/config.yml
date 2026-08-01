@@ -1,52 +1,26 @@
 # DragonMiao 配置文件
 # MiniMessage 格式参考: https://docs.advntr.dev/minimessage/format.html
-# 占位符: %dragon_index% %killer% %duration% %first_player% %egg_index%
+# 占位符: %dragon_index% %killer%
 
 # 是否启用插件 (false 时所有事件监听静默)
 enabled: true
 
 # === 龙蛋设置 ===
 egg:
-  # 带有特殊 lore 的龙蛋数量 (前 N 枚, 全服共享编号)
+  # 带有特殊 lore (编号+获得者+时间) 的龙蛋数量 (前 N 枚, 全服共享编号)
   special-egg-count: 10
-  # 龙蛋显示名称 (JE=MiniMessage / BE=§ 码)
-  special-egg-name:
-    je: "<gradient:#c084fc:#a855f7><bold>龙蛋</bold></gradient>"
-    be: "§5§l龙蛋"
-  # 龙蛋掉落位置偏移 (相对传送门方块中心)
-  # x/z: 0.0 = 居中, 正数 = 向东/南偏移
-  # y: 从传送门方块向上偏移 (1.0 = 上方 1 格)
-  drop-offset:
-    x: 0.0
-    y: 1.0
-    z: 0.0
+  # 龙蛋显示名称 (MiniMessage)
+  special-egg-name: "<gradient:#c084fc:#a855f7><bold>龙蛋</bold></gradient>"
 
 # === 消息设置 ===
 messages:
-  # 龙复活广播
-  respawn:
-    je: "<gradient:#c084fc:#a855f7><bold>✦ 第 %dragon_index% 只末影龙正在苏醒...</bold></gradient>"
-    be: "§5§l✦ 第 %dragon_index% 只末影龙正在苏醒..."
   # 龙击杀广播
-  kill:
-    je: "<gradient:#c084fc:#a855f7><bold>✦ %killer%</bold> <white>击杀了服务器的</white> <bold>第 %dragon_index% 只</bold> <white>末影龙</white></gradient>\n<dark_purple>└ 存活时间: <gold>%duration%</gold></dark_purple>"
-    be: "§5✦ §f%killer% §5击杀了服务器的第 %dragon_index% 只末影龙\n§5└ 存活时间: §e%duration%"
-  # 首条龙特殊消息 (存活时间从首个进入末地玩家开始计算)
-  first-dragon:
-    je: "<gradient:#c084fc:#a855f7><bold>✦ 首龙诞生！</bold> <white>自从</white> <aqua>%first_player%</aqua> <white>踏入末地已过去</white> <gold>%duration%</gold></gradient>"
-    be: "§5✦ 首龙诞生！§7自从§b%first_player%§7踏入末地已过去§e%duration%"
+  kill: "<gradient:#c084fc:#a855f7><bold>✦ %killer%</bold> <white>击杀了服务器的</white> <bold>第 %dragon_index% 只</bold> <white>末影龙</white></gradient>"
   # 龙蛋掉落提示 (末地掉落点附近)
-  egg-drop:
-    je: "<light_purple>✦ 一枚星辉龙蛋降临在末地传送门之上</light_purple>"
-    be: "§d✦ 一枚星辉龙蛋降临在末地传送门之上"
+  egg-drop: "<light_purple>✦ 一枚龙蛋降临在末地传送门之上</light_purple>"
 
 # === 音效设置 ===
 sounds:
-  # 龙复活广播音效
-  respawn:
-    sound: "ENTITY_ENDER_DRAGON_GROWL"
-    volume: 1.0
-    pitch: 0.8
   # 龙击杀广播音效
   kill:
     sound: "ENTITY_ENDER_DRAGON_DEATH"
@@ -67,8 +41,6 @@ sounds:
 storage:
   # 数据文件路径 (相对于插件数据文件夹)
   file: "data.yml"
-  # 是否启用首龙兜底逻辑 (玩家首次进入末地作为计时起点)
-  first-dragon-fallback: true
 
 # === 调试 ===
 debug: false

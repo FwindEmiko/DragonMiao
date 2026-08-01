@@ -38,79 +38,27 @@ public final class DragonMiaoConfig {
     }
 
     public String getEggNameJe() {
-        return config.getString("egg.special-egg-name.je",
-                "<gradient:#c084fc:#a855f7><bold>✦ 星辉龙蛋 ✦</bold></gradient>");
+        return config.getString("egg.special-egg-name",
+                "<gradient:#c084fc:#a855f7><bold>龙蛋</bold></gradient>");
     }
-
-    public String getEggNameBe() {
-        return config.getString("egg.special-egg-name.be", "§5§l✦ 星辉龙蛋 ✦");
-    }
-
-    public double getDropOffsetX() { return config.getDouble("egg.drop-offset.x", 0.0); }
-    public double getDropOffsetY() { return config.getDouble("egg.drop-offset.y", 1.0); }
-    public double getDropOffsetZ() { return config.getDouble("egg.drop-offset.z", 0.0); }
 
     // === Messages ===
 
-    public String getRespawnMsgJe() {
-        return config.getString("messages.respawn.je",
-                "<gradient:#c084fc:#a855f7><bold>✦ 第 %dragon_index% 只末影龙正在苏醒...</bold></gradient>");
-    }
-
-    public String getRespawnMsgBe() {
-        return config.getString("messages.respawn.be", "§5§l✦ 第 %dragon_index% 只末影龙正在苏醒...");
-    }
-
-    public String getKillMsgJe() {
-        return config.getString("messages.kill.je",
+    public String getKillMsg() {
+        return config.getString("messages.kill",
                 "<gradient:#c084fc:#a855f7><bold>✦ %killer%</bold> <white>击杀了服务器的</white> "
-                        + "<bold>第 %dragon_index% 只</bold> <white>末影龙</white></gradient>\n"
-                        + "<dark_purple>└ 存活时间: <gold>%duration%</gold></dark_purple>");
+                        + "<bold>第 %dragon_index% 只</bold> <white>末影龙</white></gradient>");
     }
 
-    public String getKillMsgBe() {
-        return config.getString("messages.kill.be",
-                "§5✦ §f%killer% §5击杀了服务器的第 %dragon_index% 只末影龙\n§5└ 存活时间: §e%duration%");
-    }
-
-    public String getFirstDragonMsgJe() {
-        return config.getString("messages.first-dragon.je",
-                "<gradient:#c084fc:#a855f7><bold>✦ 首龙诞生！</bold> <white>自从</white> "
-                        + "<aqua>%first_player%</aqua> <white>踏入末地已过去</white> <gold>%duration%</gold></gradient>");
-    }
-
-    public String getFirstDragonMsgBe() {
-        return config.getString("messages.first-dragon.be",
-                "§5✦ 首龙诞生！§7自从§b%first_player%§7踏入末地已过去§e%duration%");
-    }
-
-    public String getEggDropMsgJe() {
-        return config.getString("messages.egg-drop.je",
-                "<light_purple>✦ 一枚星辉龙蛋降临在末地传送门之上</light_purple>");
-    }
-
-    public String getEggDropMsgBe() {
-        return config.getString("messages.egg-drop.be", "§d✦ 一枚星辉龙蛋降临在末地传送门之上");
+    public String getEggDropMsg() {
+        return config.getString("messages.egg-drop",
+                "<light_purple>✦ 一枚龙蛋降临在末地传送门之上</light_purple>");
     }
 
     // === Sounds ===
 
-    public Sound getRespawnSound() {
-        return SoundUtil.parseSound(config.getString("sounds.respawn.sound",
-                "ENTITY_ENDER_DRAGON_GROWL"));
-    }
-
-    public float getRespawnSoundVolume() {
-        return (float) config.getDouble("sounds.respawn.volume", 1.0);
-    }
-
-    public float getRespawnSoundPitch() {
-        return (float) config.getDouble("sounds.respawn.pitch", 0.8);
-    }
-
     public Sound getKillSound() {
-        return SoundUtil.parseSound(config.getString("sounds.kill.sound",
-                "ENTITY_ENDER_DRAGON_DEATH"));
+        return SoundUtil.parseSound(config.getString("sounds.kill", "ENTITY_ENDER_DRAGON_DEATH"));
     }
 
     public float getKillSoundVolume() {
@@ -122,8 +70,7 @@ public final class DragonMiaoConfig {
     }
 
     public Sound getEggDropSound() {
-        return SoundUtil.parseSound(config.getString("sounds.egg-drop.sound",
-                "ENTITY_ITEM_PICKUP"));
+        return SoundUtil.parseSound(config.getString("sounds.egg-drop", "ENTITY_ITEM_PICKUP"));
     }
 
     public float getEggDropSoundVolume() {
@@ -135,8 +82,7 @@ public final class DragonMiaoConfig {
     }
 
     public Sound getReloadSound() {
-        return SoundUtil.parseSound(config.getString("sounds.reload.sound",
-                "BLOCK_NOTE_BLOCK_PLING"));
+        return SoundUtil.parseSound(config.getString("sounds.reload", "BLOCK_NOTE_BLOCK_PLING"));
     }
 
     public float getReloadSoundVolume() {
@@ -151,9 +97,5 @@ public final class DragonMiaoConfig {
 
     public String getStorageFile() {
         return config.getString("storage.file", "data.yml");
-    }
-
-    public boolean isFirstDragonFallbackEnabled() {
-        return config.getBoolean("storage.first-dragon-fallback", true);
     }
 }

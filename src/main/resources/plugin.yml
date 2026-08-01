@@ -1,13 +1,11 @@
 name: DragonMiao
-description: 龙蛋再生 & 击杀追踪系统
+description: 龙蛋编号 & 全服龙数统计
 prefix: DragonMiao
 version: '${version}'
 
 main: top.miragedge.dragonmiao.DragonMiao
 api-version: '1.21'
 load: POSTWORLD
-
-softdepend: [floodgate]
 
 authors: [ FCelestial / 狐风轩汐 / F.windEmiko ]
 website: https://github.com/fwindemiko/DragonMiao

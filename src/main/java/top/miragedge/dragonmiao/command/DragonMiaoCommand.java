@@ -30,12 +30,10 @@ import java.util.logging.Level;
  * /dragonmiao 管理命令。
  * <pre>
  * /dragonmiao reload          - 重载配置           [admin]
- * /dragonmiao stats [world]   - 查看指定 (或当前) 世界统计  [stats]
- * /dragonmiao egg [index]     - 获取指定编号的龙蛋 (调试)   [admin]
- * /dragonmiao reset &lt;world&gt;   - 重置世界数据 (需二次确认)  [admin]
+ * /dragonmiao stats [world]   - 查看统计           [stats]
+ * /dragonmiao egg [index]     - 获取指定编号龙蛋 (调试)  [admin]
+ * /dragonmiao reset &lt;world&gt;   - 重置指定世界记录 (需二次确认) [admin]
  * </pre>
- * <p>
- * 权限: reload/egg/reset 需 dragonmiao.admin; stats 需 dragonmiao.stats (默认 true)。
  */
 public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
 
@@ -83,9 +81,6 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
-    /**
-     * 权限检查, 缺权限时发送提示。返回 true 表示已通过 (用于短路条件)。
-     */
     private boolean requirePerm(CommandSender sender, String perm, String label) {
         if (sender.hasPermission(perm)) return true;
         sender.sendMessage(Component.text("你没有权限执行此命令。", NamedTextColor.RED));
@@ -101,7 +96,7 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("/" + label + " egg [index]", NamedTextColor.AQUA)
                 .append(Component.text(" - 获取指定编号龙蛋 (调试) [admin]", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("/" + label + " reset <world>", NamedTextColor.AQUA)
-                .append(Component.text(" - 重置世界数据 (需二次确认) [admin]", NamedTextColor.GRAY)));
+                .append(Component.text(" - 重置世界记录 (需二次确认) [admin]", NamedTextColor.GRAY)));
     }
 
     private void handleReload(CommandSender sender) {
@@ -143,40 +138,17 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("全局蛋数: ", NamedTextColor.GRAY)
                 .append(Component.text(tracker.getGlobalEggCounter(), NamedTextColor.GOLD)));
 
-        int worldDragons = tracker.getWorldDragonCounter(worldName);
-        int worldEggs = tracker.getWorldEggCounter(worldName);
-        boolean alive = tracker.isAlive(worldName);
-
-        sender.sendMessage(Component.text("世界 [" + worldName + "]:", NamedTextColor.AQUA));
-        sender.sendMessage(Component.text("  龙数: ", NamedTextColor.GRAY)
-                .append(Component.text(worldDragons, NamedTextColor.GOLD)));
-        sender.sendMessage(Component.text("  蛋数: ", NamedTextColor.GRAY)
-                .append(Component.text(worldEggs, NamedTextColor.GOLD)));
-        sender.sendMessage(Component.text("  当前存活: ", NamedTextColor.GRAY)
-                .append(Component.text(alive ? "是" : "否",
-                        alive ? NamedTextColor.GREEN : NamedTextColor.RED)));
-
-        long firstEnter = tracker.getFirstPlayerEnterTime(worldName);
-        if (firstEnter > 0) {
-            String firstName = tracker.getFirstPlayerName(worldName);
-            sender.sendMessage(Component.text("  首入玩家: ", NamedTextColor.GRAY)
-                    .append(Component.text(firstName != null ? firstName : "???", NamedTextColor.YELLOW))
-                    .append(Component.text("  时间: ", NamedTextColor.GRAY))
-                    .append(Component.text(TimeUtil.formatTimestamp(firstEnter),
-                            NamedTextColor.YELLOW)));
-        }
-
         // 最近 5 条记录 (倒序: 最新 -> 较旧)
         List<DragonRecord> records = tracker.getRecords(worldName);
         if (!records.isEmpty()) {
             int show = Math.min(5, records.size());
-            sender.sendMessage(Component.text("  最近 " + show + " 条记录:", NamedTextColor.GRAY));
+            sender.sendMessage(Component.text("世界 [" + worldName + "] 最近 " + show + " 条记录:", NamedTextColor.AQUA));
             for (int i = records.size() - 1; i >= Math.max(0, records.size() - 5); i--) {
                 DragonRecord r = records.get(i);
                 sender.sendMessage(Component.text("    #" + r.getGlobalIndex()
                         + " 击杀者=" + (r.getKillerName() != null ? r.getKillerName() : "???")
                         + " 蛋编号=" + r.getEggIndex()
-                        + " 存活=" + TimeUtil.formatDuration(r.getDurationSeconds()),
+                        + " 时间=" + TimeUtil.formatTimestamp(r.getKillTime()),
                         NamedTextColor.WHITE));
             }
         }
@@ -210,16 +182,13 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         tempRecord.setEggIndex(eggIndex);
         tempRecord.setKillerName(player.getName());
         tempRecord.setKillTime(System.currentTimeMillis());
-        tempRecord.setFirstDragon(false);
 
-        // 普通蛋不传 eggName (保持纯原版外观)
         String eggName = isSpecial ? config.getEggNameJe() : null;
         ItemStack egg = EggLore.buildEggItem(tempRecord, eggName);
 
         // addItem 返回未添加的 ItemStack map (背包满时)
         Map<Integer, ItemStack> overflow = player.getInventory().addItem(egg);
         if (!overflow.isEmpty()) {
-            // 背包满: 在玩家脚下掉落
             for (ItemStack remain : overflow.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), remain);
             }
@@ -246,7 +215,7 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         if (pending == null || (now - pending) > RESET_CONFIRM_TIMEOUT_MS) {
             // 第一次: 提示确认
             pendingResets.put(key, now);
-            sender.sendMessage(Component.text("⚠ 即将重置世界 [" + worldName + "] 的所有数据!",
+            sender.sendMessage(Component.text("⚠ 即将重置世界 [" + worldName + "] 的击杀记录 (全局计数器保留)!",
                     NamedTextColor.YELLOW));
             sender.sendMessage(Component.text("再次执行 /dragonmiao reset " + worldName
                     + " 以确认 (30 秒内有效)。", NamedTextColor.YELLOW));
@@ -257,7 +226,7 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         pendingResets.remove(key);
         try {
             dataStore.resetWorld(worldName);
-            sender.sendMessage(Component.text("世界 [" + worldName + "] 数据已重置。", NamedTextColor.GREEN));
+            sender.sendMessage(Component.text("世界 [" + worldName + "] 记录已重置。", NamedTextColor.GREEN));
         } catch (Throwable t) {
             plugin.getLogger().log(Level.SEVERE,
                     "DragonMiao: 重置世界 " + worldName + " 失败", t);

@@ -38,6 +38,8 @@ public final class EggLore {
 
     /**
      * 为龙蛋构建 lore 行 (前 N 枚带 lore, 其余返回空列表)。
+     * <p>
+     * lore 内容: 编号 + 获得者 + 时间。
      */
     public static List<Component> buildLore(DragonRecord record) {
         List<Component> lore = new ArrayList<>();
@@ -49,23 +51,17 @@ public final class EggLore {
         String killerName = record.getKillerName() != null ? record.getKillerName() : "???";
         String timeStr = TimeUtil.formatTimestamp(record.getKillTime());
 
-        // 第 1 行 - 渐变色标题
+        // 第 1 行 - 渐变色标题 (编号)
         lore.add(noItalic(MINI.deserialize(
                 "<gradient:#c084fc:#8b5cf6>✦ 服务器第 " + indexStr + " 枚龙蛋 ✦</gradient>")));
 
-        // 第 2 行 - 击杀者
+        // 第 2 行 - 获得者
         lore.add(noItalic(MINI.deserialize(
-                "<gray>击杀者: <white>" + escapeMini(killerName) + "</white></gray>")));
+                "<gray>获得者: <white>" + escapeMini(killerName) + "</white></gray>")));
 
         // 第 3 行 - 时间
         lore.add(noItalic(MINI.deserialize(
                 "<gray>时  间: <white>" + escapeMini(timeStr) + "</white></gray>")));
-
-        // 首龙特殊标记
-        if (record.isFirstDragon()) {
-            lore.add(noItalic(MINI.deserialize(
-                    "<light_purple>★ 该世界首条末影龙 ★</light_purple>")));
-        }
 
         return lore;
     }
