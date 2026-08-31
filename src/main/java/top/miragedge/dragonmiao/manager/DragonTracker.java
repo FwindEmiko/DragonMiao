@@ -14,16 +14,17 @@ import java.util.List;
  * <p>
  * 职责:
  * <ul>
- *   <li>{@link #onDragonKilled} - 全局龙计数 +1, 按击杀排名确定蛋编号 (前 N 条龙编号, 其余 0)</li>
+ *   <li>{@link #beginKill} + {@link #saveKilledRecord} + {@link #commitKill} -
+ *       击杀流程 (计数 + 落库合并为同一 batch 一次写盘, 消除崩溃编号空洞)</li>
  *   <li>{@link #findClaimableRecordFor} - 查找某玩家的未认领编号记录</li>
  *   <li>{@link #claimEgg} - 认领该编号 (持久化 claimed=true)</li>
- *   <li>{@link #saveKilledRecord} - 持久化击杀记录</li>
  * </ul>
  * <p>
  * v2 关键简化: 不再维护全局蛋计数器 / pending 队列 / 击杀时操作蛋方块。
- * 编号在击杀时按「全服击杀排名」直接确定 (第 1~N 条龙 → 编号 1~N),
- * 但只有对应击杀者「拾取龙蛋物品」时才认领生效 (见 EggLifecycleListener) ——
- * 与龙战数据包如何生成蛋完全解耦, 也不存在双倍掉蛋问题。
+ * 编号在击杀时按「全服击杀排名」确定 (rank ≤ specialEggCount → egg-index = rank, 否则 0),
+ * 只有对应击杀者「拾取龙蛋物品」时才认领生效 (见 EggLifecycleListener)。
+ * 编号还可由 DragonDataStore.syncEggIndexes 在启动/reload 时幂等重算,
+ * 以兼容 special-egg-count 配置的后续调整。
  */
 public final class DragonTracker {
 
@@ -36,26 +37,18 @@ public final class DragonTracker {
     }
 
     /**
-     * 龙被击杀事件触发 (主线程, 由 DragonDeathListener 延迟 1 tick 后调用)。
-     * <ul>
-     *   <li>全局龙计数 +1 (得到新龙的 globalIndex = 全服击杀排名)</li>
-     *   <li>排名 ≤ specialEggCount → 该龙有编号蛋 (egg-index = 排名)</li>
-     *   <li>否则 → 普通蛋 (egg-index = 0)</li>
-     *   <li>填充 killer / killTime / worldName / claimed=false</li>
-     * </ul>
+     * 击杀流程开始: 进入批量模式 + 全局龙计数 +1 (未落盘)。
+     * 必须与 {@link #commitKill} 配对, 建议 try-finally 包裹。
+     *
+     * @return 击杀记录 (egg-index 已按排名确定, claimed=false)
      */
-    public DragonRecord onDragonKilled(World world, Player killer) {
+    public DragonRecord beginKill(World world, Player killer) {
         String worldName = world.getName();
         long now = System.currentTimeMillis();
 
-        int newGlobalIndex;
         store.beginBatch();
-        try {
-            newGlobalIndex = store.getGlobalDragonCounter() + 1;
-            store.setGlobalDragonCounter(newGlobalIndex);
-        } finally {
-            store.commitBatch();
-        }
+        int newGlobalIndex = store.getGlobalDragonCounter() + 1;
+        store.setGlobalDragonCounter(newGlobalIndex); // batching: 仅标记 dirty
 
         DragonRecord record = new DragonRecord(newGlobalIndex, worldName);
         record.setKillTime(now);
@@ -77,20 +70,27 @@ public final class DragonTracker {
     }
 
     /**
-     * 持久化击杀记录。
+     * 持久化击杀记录 (仍在批量模式内, 不立即写盘)。
      */
     public void saveKilledRecord(DragonRecord record) {
         store.addRecord(record.getWorldName(), record);
     }
 
     /**
+     * 提交击杀批次: 计数 + 记录一次写盘。
+     */
+    public void commitKill() {
+        store.commitBatch();
+    }
+
+    /**
      * 查找该玩家可认领的编号蛋记录。
      * <p>
-     * 仅在游戏的击杀记录中找 (兼容历史数据):
+     * 条件:
      * <ul>
      *   <li>egg-index 1~specialEggCount (前 N 条龙的记录)</li>
      *   <li>未被认领 (claimed=false)</li>
-     *   <li>击杀者 == 该玩家 (UUID 优先, 历史无 UUID 数据时按名字)</li>
+     *   <li>击杀者 == 该玩家</li>
      * </ul>
      * 多个记录 (同一玩家击杀多条前 N 龙) 时按编号从小到大取最早一个认领。
      *
@@ -118,12 +118,12 @@ public final class DragonTracker {
     }
 
     /**
-     * 击杀者匹配: UUID 优先, 历史无 UUID 时按名字 (忽略大小写)。
+     * 击杀者匹配: UUID 优先且排他 (防改名者冒领)。
+     * 仅当记录无 UUID (历史/迁移数据) 时才按名字兜底 (忽略大小写)。
      */
     private boolean isSamePlayer(DragonRecord record, Player player) {
-        if (record.getKillerUuid() != null
-                && player.getUniqueId().equals(record.getKillerUuid())) {
-            return true;
+        if (record.getKillerUuid() != null) {
+            return player.getUniqueId().equals(record.getKillerUuid());
         }
         String name = record.getKillerName();
         return name != null
@@ -135,8 +135,11 @@ public final class DragonTracker {
      * 已认领的编号蛋数量 (全局, 跨世界)。
      */
     public long getClaimedEggCount() {
+        int special = config.getSpecialEggCount();
         return store.getAllRecords().stream()
-                .filter(r -> r.getEggIndex() >= 1 && r.isClaimed())
+                .filter(r -> r.getEggIndex() >= 1
+                        && r.getEggIndex() <= special
+                        && r.isClaimed())
                 .count();
     }
 

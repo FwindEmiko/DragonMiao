@@ -154,17 +154,33 @@ public final class DragonDeathListener implements Listener {
 
     private void handleDragonDeath(World world, String worldName, Player killer) {
         // 1. 计数 + 构建击杀记录 (蛋编号 = 击杀排名, 前 N 条龙编号 / 其余普通)
-        DragonRecord record = tracker.onDragonKilled(world, killer);
+        //    计数与记录在同一 batch 中, commitKill 一次写盘 (防崩溃编号空洞);
+        //    beginKill 在 try 内, 任何失败 finally commit 都会关闭 batch 不会卡住
+        DragonRecord record = null;
+        try {
+            record = tracker.beginKill(world, killer);
+            tracker.saveKilledRecord(record);
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.SEVERE,
+                    "DragonMiao: 龙死亡数据落库失败 (world=" + worldName + ")", t);
+        } finally {
+            tracker.commitKill();
+        }
 
-        // 2. 广播击杀消息 (v2: 不再广播"龙蛋降临" - 蛋由数据包自行生成)
-        broadcastManager.broadcastKill(record);
+        // 2. 广播击杀消息 (在持久化之后; 模板异常不影响数据落库)
+        if (record != null) {
+            try {
+                broadcastManager.broadcastKill(record);
+            } catch (Throwable t) {
+                plugin.getLogger().log(Level.WARNING,
+                        "DragonMiao: 击杀广播失败 (world=" + worldName
+                                + ", dragon=" + record.getGlobalIndex() + ")", t);
+            }
 
-        // 3. 持久化记录
-        tracker.saveKilledRecord(record);
-
-        if (config.isDebug()) {
-            plugin.getLogger().info("DragonMiao: 龙死亡处理完成 (world=" + worldName
-                    + ", dragon=" + record.getGlobalIndex() + ", egg=" + record.getEggIndex() + ")");
+            if (config.isDebug()) {
+                plugin.getLogger().info("DragonMiao: 龙死亡处理完成 (world=" + worldName
+                        + ", dragon=" + record.getGlobalIndex() + ", egg=" + record.getEggIndex() + ")");
+            }
         }
     }
 }

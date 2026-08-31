@@ -33,8 +33,11 @@ public final class DragonMiaoConfig {
 
     // === Egg ===
 
+    /** config.yml 默认值 (前 N 条龙有编号蛋)。 */
+    private static final int DEFAULT_SPECIAL_EGG_COUNT = 20;
+
     public int getSpecialEggCount() {
-        return Math.max(0, config.getInt("egg.special-egg-count", 10));
+        return Math.max(0, config.getInt("egg.special-egg-count", DEFAULT_SPECIAL_EGG_COUNT));
     }
 
     public String getEggNameJe() {
@@ -50,15 +53,10 @@ public final class DragonMiaoConfig {
                         + "<bold>第 %dragon_index% 只</bold> <white>末影龙</white></gradient>");
     }
 
-    public String getEggDropMsg() {
-        return config.getString("messages.egg-drop",
-                "<light_purple>✦ 一枚龙蛋降临在末地传送门之上</light_purple>");
-    }
-
     // === Sounds ===
 
     public Sound getKillSound() {
-        return SoundUtil.parseSound(config.getString("sounds.kill", "ENTITY_ENDER_DRAGON_DEATH"));
+        return SoundUtil.parseSound(config.getString("sounds.kill.sound", "ENTITY_ENDER_DRAGON_DEATH"));
     }
 
     public float getKillSoundVolume() {
@@ -70,7 +68,7 @@ public final class DragonMiaoConfig {
     }
 
     public Sound getEggDropSound() {
-        return SoundUtil.parseSound(config.getString("sounds.egg-drop", "ENTITY_ITEM_PICKUP"));
+        return SoundUtil.parseSound(config.getString("sounds.egg-drop.sound", "ENTITY_ITEM_PICKUP"));
     }
 
     public float getEggDropSoundVolume() {
@@ -82,7 +80,7 @@ public final class DragonMiaoConfig {
     }
 
     public Sound getReloadSound() {
-        return SoundUtil.parseSound(config.getString("sounds.reload", "BLOCK_NOTE_BLOCK_PLING"));
+        return SoundUtil.parseSound(config.getString("sounds.reload.sound", "BLOCK_NOTE_BLOCK_PLING"));
     }
 
     public float getReloadSoundVolume() {

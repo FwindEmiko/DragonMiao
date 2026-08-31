@@ -16,7 +16,7 @@ import top.miragedge.dragonmiao.manager.DragonTracker;
  * <ol>
  *   <li>saveDefaultConfig - 释放 config.yml 到插件数据目录</li>
  *   <li>构建 DragonMiaoConfig 包装层</li>
- *   <li>DragonDataStore.load + migrateIfNeeded - 加载/迁移数据</li>
+ *   <li>DragonDataStore.load + migrateIfNeeded + syncEggIndexes - 加载/迁移/编号同步</li>
  *   <li>构建 DragonTracker / BroadcastManager</li>
  *   <li>注册龙死亡事件监听器</li>
  *   <li>注册 /dragonmiao 命令</li>
@@ -28,6 +28,7 @@ public final class DragonMiao extends JavaPlugin {
     private DragonDataStore dataStore;
     private DragonTracker tracker;
     private BroadcastManager broadcastManager;
+    private EggLifecycleListener eggLifecycleListener;
 
     @Override
     public void onEnable() {
@@ -35,10 +36,11 @@ public final class DragonMiao extends JavaPlugin {
         saveDefaultConfig();
         config = new DragonMiaoConfig(getConfig());
 
-        // 2. 数据持久化层
+        // 2. 数据持久化层 (迁移 + 幂等编号同步, 兼容 special-egg-count 配置调整)
         dataStore = new DragonDataStore(this, config.getStorageFile());
         dataStore.load();
         dataStore.migrateIfNeeded(config.getSpecialEggCount());
+        dataStore.syncEggIndexes(config.getSpecialEggCount());
 
         // 3. 核心管理器
         tracker = new DragonTracker(dataStore, config);
@@ -47,10 +49,15 @@ public final class DragonMiao extends JavaPlugin {
         // 4. 注册事件监听器 (龙死亡 + 龙蛋全生命周期 PDC 转移)
         getServer().getPluginManager().registerEvents(
                 new DragonDeathListener(this, config, tracker, broadcastManager), this);
-        getServer().getPluginManager().registerEvents(
-                new EggLifecycleListener(this, config, tracker), this);
+        eggLifecycleListener = new EggLifecycleListener(this, config, tracker);
+        getServer().getPluginManager().registerEvents(eggLifecycleListener, this);
 
-        // 5. 注册命令
+        // 5. 周期性清理内存绑定缓存 (落蛋/破坏缓存的超时条目)
+        getServer().getScheduler().runTaskTimer(this,
+                () -> { if (eggLifecycleListener != null) eggLifecycleListener.cleanup(); },
+                1200L, 1200L); // 每 60 秒
+
+        // 6. 注册命令
         var command = new DragonMiaoCommand(this, config, dataStore, tracker);
         var pluginCommand = getCommand("dragonmiao");
         if (pluginCommand != null) {

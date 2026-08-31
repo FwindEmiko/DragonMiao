@@ -20,6 +20,7 @@ import top.miragedge.dragonmiao.model.EggLore;
 import top.miragedge.dragonmiao.util.TimeUtil;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -102,7 +103,9 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
     private void handleReload(CommandSender sender) {
         plugin.reloadConfig();
         config.refresh(plugin.getConfig());
-        sender.sendMessage(Component.text("DragonMiao 配置已重载。", NamedTextColor.GREEN));
+        // special-egg-count 可能已调整: 幂等重算历史记录编号 (不改已认领的固化蛋)
+        dataStore.syncEggIndexes(config.getSpecialEggCount());
+        sender.sendMessage(Component.text("DragonMiao 配置已重载, 编号已同步。", NamedTextColor.GREEN));
 
         if (sender instanceof Player player) {
             var sound = config.getReloadSound();
@@ -139,12 +142,13 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
                 .append(Component.text(tracker.getClaimedEggCount()
                         + "/" + config.getSpecialEggCount(), NamedTextColor.GOLD)));
 
-        // 最近 5 条记录 (倒序: 最新 -> 较旧)
+        // 最近 5 条记录 (显式按击杀排名降序, 不依赖 YAML 键序)
         List<DragonRecord> records = tracker.getRecords(worldName);
         if (!records.isEmpty()) {
+            records.sort(Comparator.comparingInt(DragonRecord::getGlobalIndex).reversed());
             int show = Math.min(5, records.size());
             sender.sendMessage(Component.text("世界 [" + worldName + "] 最近 " + show + " 条记录:", NamedTextColor.AQUA));
-            for (int i = records.size() - 1; i >= Math.max(0, records.size() - 5); i--) {
+            for (int i = 0; i < show; i++) {
                 DragonRecord r = records.get(i);
                 sender.sendMessage(Component.text("    #" + r.getGlobalIndex()
                         + " 击杀者=" + (r.getKillerName() != null ? r.getKillerName() : "???")
@@ -206,6 +210,15 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         }
 
         String worldName = args[1];
+
+        // 校验世界存在 (与 stats 一致)
+        boolean exists = Bukkit.getWorlds().stream().map(World::getName)
+                .anyMatch(worldName::equals);
+        if (!exists) {
+            sender.sendMessage(Component.text("世界 [" + worldName + "] 不存在。", NamedTextColor.RED));
+            return;
+        }
+
         String key = sender.getName() + ":" + worldName;
         long now = System.currentTimeMillis();
 
@@ -216,7 +229,8 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         if (pending == null || (now - pending) > RESET_CONFIRM_TIMEOUT_MS) {
             // 第一次: 提示确认
             pendingResets.put(key, now);
-            sender.sendMessage(Component.text("⚠ 即将重置世界 [" + worldName + "] 的击杀记录 (全局计数器保留)!",
+            sender.sendMessage(Component.text("⚠ 即将重置世界 [" + worldName + "] 的全部击杀记录"
+                    + " (含已认领与未认领的编号记录, 全局计数器保留, 已发放的编号蛋不受影响)!",
                     NamedTextColor.YELLOW));
             sender.sendMessage(Component.text("再次执行 /dragonmiao reset " + worldName
                     + " 以确认 (30 秒内有效)。", NamedTextColor.YELLOW));

@@ -27,6 +27,7 @@
                 <configuration>
                     <source>${java.version}</source>
                     <target>${java.version}</target>
+                    <release>${java.version}</release>
                 </configuration>
             </plugin>
             <plugin>
@@ -62,7 +63,8 @@
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
-            <version>[26.1.2.build,)</version>
+            <!-- 固定精确版本保证构建可复现 (Paper 26.2); 服务器目标 Leaf 26.2 -->
+            <version>26.2.build.119-stable</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>

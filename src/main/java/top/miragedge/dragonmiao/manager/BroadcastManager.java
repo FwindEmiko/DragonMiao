@@ -31,8 +31,9 @@ public final class BroadcastManager {
         String dragonIndex = String.valueOf(record.getGlobalIndex());
         String killer = record.getKillerName() != null ? record.getKillerName() : "???";
 
+        // 击杀者名转义 MiniMessage 特殊字符 (基岩端玩家名可含标签语法, 防全服注入)
         String tpl = config.getKillMsg()
-                .replace("%killer%", killer)
+                .replace("%killer%", escapeMini(killer))
                 .replace("%dragon_index%", dragonIndex);
         Component msg = MINI.deserialize(tpl);
 
@@ -47,6 +48,14 @@ public final class BroadcastManager {
                 player.playSound(player.getLocation(), sound, vol, pitch);
             }
         }
+    }
+
+    /** 转义 MiniMessage 特殊字符, 防止击杀者名被解析为格式标签。 */
+    private static String escapeMini(String input) {
+        if (input == null) return "";
+        return input.replace("\\", "\\\\")
+                .replace("<", "\\<")
+                .replace(">", "\\>");
     }
 
 }
