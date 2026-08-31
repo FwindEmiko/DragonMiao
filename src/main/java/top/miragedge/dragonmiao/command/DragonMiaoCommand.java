@@ -135,8 +135,9 @@ public final class DragonMiaoCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("=== DragonMiao 统计 ===", NamedTextColor.LIGHT_PURPLE));
         sender.sendMessage(Component.text("全局龙数: ", NamedTextColor.GRAY)
                 .append(Component.text(tracker.getGlobalDragonCounter(), NamedTextColor.GOLD)));
-        sender.sendMessage(Component.text("全局蛋数: ", NamedTextColor.GRAY)
-                .append(Component.text(tracker.getGlobalEggCounter(), NamedTextColor.GOLD)));
+        sender.sendMessage(Component.text("已编号蛋: ", NamedTextColor.GRAY)
+                .append(Component.text(tracker.getClaimedEggCount()
+                        + "/" + config.getSpecialEggCount(), NamedTextColor.GOLD)));
 
         // 最近 5 条记录 (倒序: 最新 -> 较旧)
         List<DragonRecord> records = tracker.getRecords(worldName);

@@ -6,9 +6,13 @@
 enabled: true
 
 # === 龙蛋设置 ===
+# v2 设计: 编号蛋 = 击杀者拾取龙蛋时认领。
+# 前 N 条龙 (按全服击杀顺序) 的击杀记录各对应一个编号 (1~N),
+# 对应击杀者拾取任意龙蛋物品时自动认领最早未认领的编号, 并把 lore 写入该物品。
+# 同一玩家击杀多条前 N 龙 → 拾取几枚蛋依次认领几个编号; 历史击杀记录同样兼容。
 egg:
-  # 带有特殊 lore (编号+获得者+时间) 的龙蛋数量 (前 N 枚, 全服共享编号)
-  special-egg-count: 10
+  # 带有特殊 lore (编号+获得者+时间) 的龙蛋数量 = 前 N 条龙
+  special-egg-count: 20
   # 龙蛋显示名称 (MiniMessage)
   special-egg-name: "<gradient:#c084fc:#a855f7><bold>龙蛋</bold></gradient>"
 

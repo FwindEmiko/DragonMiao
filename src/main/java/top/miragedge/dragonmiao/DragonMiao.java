@@ -38,7 +38,7 @@ public final class DragonMiao extends JavaPlugin {
         // 2. 数据持久化层
         dataStore = new DragonDataStore(this, config.getStorageFile());
         dataStore.load();
-        dataStore.migrateIfNeeded();
+        dataStore.migrateIfNeeded(config.getSpecialEggCount());
 
         // 3. 核心管理器
         tracker = new DragonTracker(dataStore, config);
@@ -48,7 +48,7 @@ public final class DragonMiao extends JavaPlugin {
         getServer().getPluginManager().registerEvents(
                 new DragonDeathListener(this, config, tracker, broadcastManager), this);
         getServer().getPluginManager().registerEvents(
-                new EggLifecycleListener(this, config), this);
+                new EggLifecycleListener(this, config, tracker), this);
 
         // 5. 注册命令
         var command = new DragonMiaoCommand(this, config, dataStore, tracker);
@@ -60,7 +60,8 @@ public final class DragonMiao extends JavaPlugin {
 
         getLogger().info("DragonMiao v" + getPluginMeta().getVersion() + " 已启用。");
         getLogger().info("  全局龙数: " + tracker.getGlobalDragonCounter()
-                + " | 全局蛋数: " + tracker.getGlobalEggCounter());
+                + " | 已编号蛋: " + tracker.getClaimedEggCount()
+                + "/" + config.getSpecialEggCount());
     }
 
     @Override

@@ -2,9 +2,11 @@ package top.miragedge.dragonmiao.listener;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -13,63 +15,58 @@ import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
+import org.bukkit.event.player.PlayerAttemptPickupItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import top.miragedge.dragonmiao.config.DragonMiaoConfig;
+import top.miragedge.dragonmiao.manager.DragonTracker;
 import top.miragedge.dragonmiao.model.DragonRecord;
 import top.miragedge.dragonmiao.model.EggLore;
 
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 龙蛋全生命周期 PDC 转移监听器。
+ * 龙蛋生命周期监听器 - v2 (编号 = 击杀者拾取时认领)。
  * <p>
- * <b>背景</b>: 龙蛋是重力方块, 原版获取方式是"挖下方方块让它落到火把上变物品"。
- * 玩家还可能反复放置-回收。为保证编号 lore 永不丢失, 用 PDC 绑定记录,
- * 在方块↔物品的所有转换路径中主动转移 PDC。
- * <p>
- * <b>转换路径与 PDC 转移</b>:
+ * <b>核心设计 (v2)</b>: 击杀时本插件完全不碰龙蛋 (由原版/数据包生成),
+ * 玩家 (拥有前 N 条龙击杀记录的击杀者) 拾取<b>普通龙蛋物品</b>时,
+ * 从 data.yml 认领自己最早一条未认领的编号记录, 并当场把 lore 写入物品。
+ * 因此:
+ * <ul>
+ *   <li>兼容历史玩家: 只要击杀者一摸到龙蛋, 自动变成编号蛋 (认领第一条未认领编号)</li>
+ *   <li>同一玩家击杀多条前 N 龙: 拾取几枚蛋就依次认领几个编号 (编号从小到大)</li>
+ *   <li>与龙战数据包蛋生成逻辑完全解耦: 无双倍蛋, 编号直接在物品上生效</li>
+ * </ul>
+ * <b>已编号蛋的耐久性</b>: 编号写在物品 PDC + lore 上; 玩家放置→破坏/下落→再拾取时,
+ * 通过下方 5 条转换路径主动转移 PDC, 保证编号永不丢失:
  * <ol>
- *   <li><b>玩家放置物品→方块</b>: {@link #onPlace} - 物品 PDC → Block PDC</li>
- *   <li><b>玩家直接破坏方块</b>: {@link #onBreak} + {@link #onBlockDropItem}
- *       - Block PDC → 掉落物 PDC (兜底精准采集场景)</li>
- *   <li><b>挖下方方块, 龙蛋下落</b>: {@link #onFallingSpawn}
- *       - Block PDC → FallingBlock 追踪 map, 同时清除方块 PDC</li>
- *   <li><b>FallingBlock 落地变方块</b>: {@link #onFallingLand}
- *       - 追踪 map → 新方块 Block PDC</li>
- *   <li><b>FallingBlock 落到火把变物品</b>: {@link #onFallingLand}
- *       - 若落点非固体, 取消默认行为, 手动生成带 PDC 的物品</li>
+ *   <li>放置物品→方块: {@link #onPlace} - 物品 PDC → Block 内存绑定</li>
+ *   <li>破坏方块: {@link #onBreak} + {@link #onBlockDropItem} - 绑定 → 掉落物 PDC</li>
+ *   <li>挖下方方块, 龙蛋下落: {@link #onFallingSpawn} - 绑定 → FallingBlock 追踪 map</li>
+ *   <li>FallingBlock 落地变方块: {@link #onFallingLand} - 恢复绑定到新方块</li>
+ *   <li>FallingBlock 落火把变物品: {@link #onFallingLand} - 生成带 PDC 的物品</li>
  * </ol>
- * <p>
- * <b>防 lore 丢失</b>: 玩家拿到的龙蛋物品永远带 PDC; 放置时 PDC 转到方块,
- * 破坏/下落时 PDC 转回物品。无论反复放置回收多少次, PDC 始终保留,
- * {@link EggLore#applyLoreFromPdc} 可随时从 PDC 重建 lore。
- * <p>
- * <b>防重复编号</b>: PDC 转移是"剪切"语义 (源清除, 目标写入), 同一记录不会
- * 同时存在于方块和物品, 避免复制刷编号。
+ * <b>普通未编号蛋完全不受影响</b> (无绑定即跳过), 这是 v2 相比旧版的最大简化:
+ * 只有存在编号绑定的蛋才走 PDC 转移逻辑。
  */
 public final class EggLifecycleListener implements Listener {
 
     /**
-     * FallingBlock 追踪 map 超时 (ms)。
-     * <p>
-     * 防止异常情况下 FallingBlock 未触发落地事件导致 map 泄漏。
-     * 龙蛋下落到落地通常 &lt; 10 秒, 5 分钟超时足够安全。
+     * FallingBlock 追踪 map 超时 (ms)。龙蛋下落到落地通常 &lt; 10 秒, 5 分钟足够安全。
      */
     private static final long FALLING_TRACK_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
 
     private final Plugin plugin;
     private final DragonMiaoConfig config;
+    private final DragonTracker tracker;
 
     /**
-     * FallingBlock 实体 UUID → 序列化记录字符串。
-     * <p>
-     * 龙蛋方块开始下落时记录, 落地 (变方块或变物品) 时消费。
-     * 用 String 而非 DragonRecord, 因 FallingBlock 生命周期短, 无需反序列化。
+     * FallingBlock 实体 UUID → 序列化记录字符串 (下落中的编号蛋)。
      */
     private final ConcurrentMap<UUID, String> fallingEggs = new ConcurrentHashMap<>();
 
@@ -78,17 +75,71 @@ public final class EggLifecycleListener implements Listener {
      */
     private final ConcurrentMap<UUID, Long> fallingTimes = new ConcurrentHashMap<>();
 
-    public EggLifecycleListener(Plugin plugin, DragonMiaoConfig config) {
+    /**
+     * 方块被破坏时的临时绑定缓存 (locKey → 序列化记录), BlockDropItemEvent 消费。
+     */
+    private final ConcurrentMap<String, String> pendingBreakRecords = new ConcurrentHashMap<>();
+
+    public EggLifecycleListener(Plugin plugin, DragonMiaoConfig config, DragonTracker tracker) {
         this.plugin = plugin;
         this.config = config;
+        this.tracker = tracker;
+    }
+
+    // ===== 核心: 击杀者拾取龙蛋 → 认领编号 =====
+
+    /**
+     * 玩家拾取龙蛋物品时, 若该玩家有未认领的编号记录, 则认领最早的编号并写入 lore。
+     * <p>
+     * 实现: 取消原拾取 (移除 Item 实体), 将编号蛋直接放入玩家背包 (addItem 自动合并/处理满包),
+     * 保证拾取动画/合并逻辑不会丢失物品数据组件。
+     * 已编号蛋 (带 PDC) 直接跳过, 不会重复消费认领次数。
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPlayerPickupEgg(PlayerAttemptPickupItemEvent event) {
+        Item item = event.getItem();
+        ItemStack stack = item.getItemStack();
+        if (stack.getType() != Material.DRAGON_EGG) return;
+
+        // 已编号蛋 (带 PDC) 不需要再次认领
+        if (EggLore.fromItem(stack) != null) return;
+
+        // 查找该玩家最早一条未认领的编号记录 (仅击杀者本人可认领自己的编号)
+        DragonRecord claim = tracker.findClaimableRecordFor(event.getPlayer());
+        if (claim == null) return;
+
+        tracker.claimEgg(claim);
+
+        // 取消原拾取, 直接发放编号蛋
+        event.setCancelled(true);
+        item.remove();
+
+        ItemStack numbered = EggLore.buildEggItem(claim, config.getEggNameJe());
+        Player player = event.getPlayer();
+        Map<Integer, ItemStack> overflow = player.getInventory().addItem(numbered);
+        if (!overflow.isEmpty()) {
+            for (ItemStack remain : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), remain);
+            }
+        }
+
+        Sound sound = config.getEggDropSound();
+        if (sound != null) {
+            player.playSound(player.getLocation(), sound,
+                    config.getEggDropSoundVolume(), config.getEggDropSoundPitch());
+        }
+
+        if (config.isDebug()) {
+            plugin.getLogger().info("DragonMiao: 玩家 " + player.getName()
+                    + " 拾取龙蛋, 认领编号 #" + claim.getEggIndex()
+                    + " (第 " + claim.getGlobalIndex() + " 条龙)");
+        }
     }
 
     // ===== 路径 1: 玩家放置物品 → 方块 =====
 
     /**
-     * 玩家放置龙蛋物品: 物品 PDC 转移到 Block PDC。
-     * <p>
-     * 这保证玩家把带编号的龙蛋放下来后, 方块也带编号; 后续破坏/下落能恢复 lore。
+     * 玩家放置编号蛋物品: 物品 PDC → Block 内存绑定。
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
@@ -102,39 +153,34 @@ public final class EggLifecycleListener implements Listener {
         EggLore.writeToBlock(block, record);
 
         if (config.isDebug()) {
-            plugin.getLogger().info("DragonMiao: 龙蛋放置, PDC 转移到方块 (egg="
+            plugin.getLogger().info("DragonMiao: 编号蛋放置, 绑定转移到方块 (egg="
                     + record.getEggIndex() + ", loc=" + locKey(block) + ")");
         }
     }
 
-    // ===== 路径 2: 玩家直接破坏方块 (兜底精准采集) =====
+    // ===== 路径 2: 玩家直接破坏方块 (兜底) =====
 
     /**
-     * 玩家破坏龙蛋方块: 记录方块位置, 供 BlockDropItemEvent 校验。
+     * 玩家破坏编号蛋方块: 缓存绑定, BlockDropItemEvent 恢复。
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
         Block block = event.getBlock();
         if (block.getType() != Material.DRAGON_EGG) return;
-        if (EggLore.fromBlock(block) == null) return;
 
-        // 标记待转移, BlockDropItemEvent 消费
-        // 用 block PDC 自身即可, 无需额外集合 (BlockDropItemEvent 会重新读取方块 PDC)
-        // 但方块此时可能已被设为 AIR, 所以在 onBreak 先缓存到临时 map
         DragonRecord record = EggLore.fromBlock(block);
-        if (record != null) {
-            pendingBreakRecords.put(locKey(block), EggLore.serialize(record));
-            EggLore.clearBlock(block);
-        }
+        if (record == null) return;
+
+        pendingBreakRecords.put(locKey(block), EggLore.serialize(record));
+        EggLore.clearBlock(block);
     }
 
     /**
-     * 方块掉落物生成: 从临时缓存恢复 PDC 到掉落物。
+     * 方块掉落物生成: 从缓存恢复 PDC 到掉落物。
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockDropItem(BlockDropItemEvent event) {
-        String key = locKey(event.getBlock());
-        String serialized = pendingBreakRecords.remove(key);
+        String serialized = pendingBreakRecords.remove(locKey(event.getBlock()));
         if (serialized == null) return;
 
         DragonRecord record = EggLore.deserialize(serialized);
@@ -148,21 +194,16 @@ public final class EggLifecycleListener implements Listener {
             item.setItemStack(decorated);
 
             if (config.isDebug()) {
-                plugin.getLogger().info("DragonMiao: 龙蛋方块破坏, PDC 转移到掉落物 (egg="
+                plugin.getLogger().info("DragonMiao: 编号蛋方块破坏, 绑定转移到掉落物 (egg="
                         + record.getEggIndex() + ")");
             }
         }
     }
 
-    /** 方块破坏时的临时 PDC 缓存 (locKey → 序列化记录), BlockDropItemEvent 消费。 */
-    private final ConcurrentMap<String, String> pendingBreakRecords = new ConcurrentHashMap<>();
-
     // ===== 路径 3: 龙蛋下落 (挖下方方块触发) =====
 
     /**
-     * FallingBlock 生成 (龙蛋方块失去支撑开始下落)。
-     * <p>
-     * 将 Block PDC 转移到 FallingBlock 追踪 map, 清除方块 PDC (剪切语义, 防重复)。
+     * FallingBlock 生成 (编号蛋失去支撑开始下落): 方块绑定 → FallingBlock 追踪 map。
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onFallingSpawn(EntitySpawnEvent event) {
@@ -176,29 +217,22 @@ public final class EggLifecycleListener implements Listener {
         DragonRecord record = EggLore.fromBlock(source);
         if (record == null) return;
 
-        // 剪切: 方块 PDC → FallingBlock map
+        // 剪切: 方块绑定 → FallingBlock map
         EggLore.clearBlock(source);
         fallingEggs.put(fb.getUniqueId(), EggLore.serialize(record));
         fallingTimes.put(fb.getUniqueId(), System.currentTimeMillis());
         cleanupExpiredFalling();
 
         if (config.isDebug()) {
-            plugin.getLogger().info("DragonMiao: 龙蛋下落, PDC 转移到 FallingBlock (egg="
+            plugin.getLogger().info("DragonMiao: 编号蛋下落, 绑定转移到 FallingBlock (egg="
                     + record.getEggIndex() + ", entity=" + fb.getUniqueId() + ")");
         }
     }
 
-    // ===== 路径 4 & 5: FallingBlock 落地 (变方块 或 落火把变物品) =====
+    // ===== 路径 4 & 5: FallingBlock 落地 =====
 
     /**
-     * FallingBlock 落地。
-     * <p>
-     * 两种情况:
-     * <ul>
-     *   <li>落到固体方块: 原版自动变龙蛋方块, 此处从 map 恢复 PDC 到新方块</li>
-     *   <li>落到非固体 (火把/空气等): 原版会 dropItem 生成普通物品,
-     *       此处取消默认掉落, 手动生成带 PDC 的物品</li>
-     * </ul>
+     * FallingBlock 落地: 变方块 → 恢复绑定; 落非固体 (火把) → 手动生成带 PDC 物品。
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onFallingLand(EntityChangeBlockEvent event) {
@@ -216,13 +250,12 @@ public final class EggLifecycleListener implements Listener {
         Material toType = event.getTo();
 
         if (toType == Material.DRAGON_EGG) {
-            // 路径 4: 落地变方块, 恢复 PDC 到新方块
-            // 事件后方块才会真正变成龙蛋, 延迟 1 tick 写入 PDC
+            // 路径 4: 落地变方块, 事件后方块才真正变成龙蛋, 延迟 1 tick 写入绑定
             plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
                 if (target.getType() == Material.DRAGON_EGG) {
                     EggLore.writeToBlock(target, record);
                     if (config.isDebug()) {
-                        plugin.getLogger().info("DragonMiao: 龙蛋落地变方块, PDC 恢复 (egg="
+                        plugin.getLogger().info("DragonMiao: 编号蛋落地变方块, 绑定恢复 (egg="
                                 + record.getEggIndex() + ", loc=" + locKey(target) + ")");
                     }
                 }
@@ -237,35 +270,30 @@ public final class EggLifecycleListener implements Listener {
             target.getWorld().dropItem(dropLoc, egg);
 
             if (config.isDebug()) {
-                plugin.getLogger().info("DragonMiao: 龙蛋落火把变物品, PDC 写入物品 (egg="
+                plugin.getLogger().info("DragonMiao: 编号蛋落火把变物品, 绑定写入物品 (egg="
                         + record.getEggIndex() + ", loc=" + locKey(target) + ")");
             }
         }
     }
 
-    // ===== 防御: 玩家右键龙蛋方块 (原版会传送, 不影响 PDC, 无需处理) =====
+    // ===== 防御: 右键编号蛋方块 (原版传送) =====
 
     /**
-     * 右键龙蛋方块触发原版传送 (方块移动)。
-     * <p>
-     * 原版龙蛋传送是方块位置变化, PDC 绑定在原方块会丢失。此处监控传送,
-     * 将 PDC 转移到新位置。
+     * 右键龙蛋方块触发原版传送 (方块位置变化, 内存绑定在原位置会失效)。
+     * 延迟扫描附近新出生的龙蛋方块, 恢复绑定。
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEggTeleport(PlayerInteractEvent event) {
         if (event.getClickedBlock() == null) return;
         if (event.getClickedBlock().getType() != Material.DRAGON_EGG) return;
-        // 仅右键触发传送 (左键不传), 且原版传送在事件后异步发生
-        // 传送后方块消失并在附近重新生成 - 难以精确追踪, 用延迟扫描兜底
+
         Block block = event.getClickedBlock();
         DragonRecord record = EggLore.fromBlock(block);
         if (record == null) return;
 
-        // 标记, 延迟 2 tick 后扫描附近新生的龙蛋方块恢复 PDC
         plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            // 原位置不再是龙蛋 (已传送走)
+            // 原位置不再是龙蛋 (已传送走), 搜索附近 16 格内新生龙蛋方块
             if (block.getType() == Material.DRAGON_EGG) return;
-            // 搜索附近 16 格内新生的龙蛋方块 (原版传送范围)
             for (int dx = -16; dx <= 16; dx++) {
                 for (int dy = -16; dy <= 16; dy++) {
                     for (int dz = -16; dz <= 16; dz++) {
@@ -274,7 +302,7 @@ public final class EggLifecycleListener implements Listener {
                                 && EggLore.fromBlock(nearby) == null) {
                             EggLore.writeToBlock(nearby, record);
                             if (config.isDebug()) {
-                                plugin.getLogger().info("DragonMiao: 龙蛋传送, PDC 转移到新位置 (egg="
+                                plugin.getLogger().info("DragonMiao: 编号蛋传送, 绑定转移到新位置 (egg="
                                         + record.getEggIndex() + ", loc=" + locKey(nearby) + ")");
                             }
                             return;
