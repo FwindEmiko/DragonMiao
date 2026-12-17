@@ -21,7 +21,9 @@ import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityRemoveEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerAttemptPickupItemEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -171,6 +173,50 @@ public final class EggLifecycleListener implements Listener {
         }
     }
 
+    // ===== 丢弃保护: 编号蛋不离手 (防末地数据包重写掉落物组件) =====
+
+    /**
+     * 拦截 Q / Ctrl+Q 丢弃编号蛋。
+     * <p>
+     * 背景: MiragEdge 末地数据包 (Stellarity + StellarityOptimizer) 会扫描龙蛋掉落物实体,
+     * 用 data merge 整体替换物品组件 (PDC 被清空) 并打上发光无敌标签, 导致编号标识丢失。
+     * 取消丢弃事件 → 掉落物实体不产生 → 数据包无从替换 → 编号保留。
+     * 普通蛋不受影响 (数据包对普通蛋的行为保持不变)。
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPlayerDropEgg(PlayerDropItemEvent event) {
+        if (!config.isEnabled()) return;
+        ItemStack stack = event.getItemDrop().getItemStack();
+        if (stack.getType() != Material.DRAGON_EGG) return;
+        if (EggLore.fromItem(stack) == null) return; // 仅编号蛋
+
+        event.setCancelled(true);
+        if (config.isDebug()) {
+            plugin.getLogger().info("DragonMiao: 拦截编号蛋丢弃 (player="
+                    + event.getPlayer().getName() + ", egg="
+                    + EggLore.fromItem(stack).getEggIndex() + ")");
+        }
+    }
+
+    /**
+     * 拦截「点击窗口外」丢弃光标上的编号蛋 (InventoryClickEvent slot=-999)。
+     * 该路径不触发 PlayerDropItemEvent, 需单独处理。
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onInventoryOutsideClickEgg(InventoryClickEvent event) {
+        if (!config.isEnabled()) return;
+        if (event.getSlot() != -999) return; // -999 = 点击窗口外
+        ItemStack cursor = event.getCursor();
+        if (cursor == null || cursor.getType() != Material.DRAGON_EGG) return;
+        if (EggLore.fromItem(cursor) == null) return;
+
+        event.setCancelled(true);
+        if (config.isDebug()) {
+            plugin.getLogger().info("DragonMiao: 拦截编号蛋窗口外丢弃 (player="
+                    + event.getWhoClicked().getName() + ")");
+        }
+    }
+
     // ===== 路径 1: 玩家放置物品 → 方块 =====
 
     /**
@@ -286,6 +332,7 @@ public final class EggLifecycleListener implements Listener {
         if (record == null) return;
 
         item.setItemStack(EggLore.buildEggItem(record, config.getEggNameJe()));
+        item.setUnlimitedLifetime(true);
         if (config.isDebug()) {
             plugin.getLogger().info("DragonMiao: 爆炸掉的编号蛋以物品恢复, 绑定补写 (egg="
                     + record.getEggIndex() + ")");
@@ -384,11 +431,17 @@ public final class EggLifecycleListener implements Listener {
         dropBoundItem(fb.getLocation(), record, "落火把/非固体变物品");
     }
 
-    /** 在指定位置生成带 PDC + lore 的编号蛋物品。 */
+    /**
+     * 在指定位置生成带 PDC + lore 的编号蛋物品。
+     * <p>
+     * setUnlimitedLifetime(true): 末地数据包对编号蛋掉落物不再执行 boss_drop 保护
+     * (见 onPlayerDropEgg 注释), 编号蛋掉落物需自行防消失。
+     */
     private void dropBoundItem(Location location, DragonRecord record, String why) {
         Location dropLoc = location.clone().add(0.5, 0.5, 0.5);
-        location.getWorld().dropItem(dropLoc,
+        Item item = location.getWorld().dropItem(dropLoc,
                 EggLore.buildEggItem(record, config.getEggNameJe()));
+        item.setUnlimitedLifetime(true);
         if (config.isDebug()) {
             plugin.getLogger().info("DragonMiao: 编号蛋" + why + ", 绑定写入物品 (egg="
                     + record.getEggIndex() + ")");
